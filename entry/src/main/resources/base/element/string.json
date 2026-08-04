@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "DocMaster - Document Conversion Tool"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "DocMaster Main Ability"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "DocMaster"
+    }
+  ]
+}

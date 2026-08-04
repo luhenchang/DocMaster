@@ -1,0 +1,56 @@
+{
+  "app": {
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "C:\\Users\\liuxs\\.ohos\\config\\default_DocMaster_j83NSDYT0zu7ywtsfb3VkYK1e0yx6kq37zJ9IOcsl5I=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "0000001B9C224BFEBD29629C8BD7D5ADD15CC86A6283DC1DBA3AE45A6B360E92D94D3B778DA357E3EC77A9",
+          "profile": "C:\\Users\\liuxs\\.ohos\\config\\default_DocMaster_j83NSDYT0zu7ywtsfb3VkYK1e0yx6kq37zJ9IOcsl5I=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "C:\\Users\\liuxs\\.ohos\\config\\default_DocMaster_j83NSDYT0zu7ywtsfb3VkYK1e0yx6kq37zJ9IOcsl5I=.p12",
+          "storePassword": "0000001BBBC90B964741DB6ED7D635BDD63E84112A8B1B60D254A5A5298C0C35EC9F4110D46711C3CD731D"
+        }
+      }
+    ],
+    "products": [
+      {
+        "name": "default",
+        "signingConfig": "default",
+        "targetSdkVersion": "6.1.0(23)",
+        "compatibleSdkVersion": "6.1.0(23)",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug",
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

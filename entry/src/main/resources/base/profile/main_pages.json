@@ -1,0 +1,11 @@
+{
+  "src": [
+    "pages/Index",
+    "pages/PdfToImagePage",
+    "pages/ImageToPdfPage",
+    "pages/ImageToWordPage",
+    "pages/WordToPdfPage",
+    "pages/PdfToWordPage",
+    "pages/PdfSignaturePage"
+  ]
+}
