@@ -3,6 +3,7 @@ import { picker } from '@kit.CoreFileKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import pasteboard from '@ohos.pasteboard';
+import { PdfToDocxConverter } from '../common/PdfToDocxConverter';
 
 @Entry
 @Component
@@ -370,86 +371,66 @@ struct PdfToWordPage {
     this.showSuccess = false;
 
     try {
-      // Read PDF file
+      const ctx = getContext(this) as common.UIAbilityContext;
+
+      // 复制 PDF 文件到沙箱
       this.statusText = '正在读取 PDF 文件...';
-      const file = fileIo.openSync(this.fileUri, fileIo.OpenMode.READ_ONLY);
-      const stat = fileIo.statSync(this.fileUri);
-      const buffer = new ArrayBuffer(stat.size);
-      fileIo.readSync(file.fd, buffer);
-      fileIo.closeSync(file);
+      const sandboxPdf = `${ctx.filesDir}/temp_convert.pdf`;
+      const srcFile = fileIo.openSync(this.fileUri, fileIo.OpenMode.READ_ONLY);
+      const destFile = fileIo.openSync(sandboxPdf, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+      const buf = new ArrayBuffer(8192);
+      while (true) {
+        const readLen = fileIo.readSync(srcFile.fd, buf);
+        if (readLen <= 0) break;
+        fileIo.writeSync(destFile.fd, buf, { length: readLen });
+      }
+      fileIo.closeSync(srcFile);
+      fileIo.closeSync(destFile);
 
-      // Phase 1: Parse PDF structure (0-25%)
+      // 解析 PDF (0-30%)
       this.statusText = '正在解析 PDF 结构...';
-      for (let i = 0; i <= 25; i += 3) {
+      for (let i = 0; i <= 30; i += 3) {
         this.progress = i;
-        await new Promise<void>((resolve) => setTimeout(() => resolve(), 80));
+        await new Promise<void>((resolve) => setTimeout(() => resolve(), 60));
       }
 
-      // Phase 2: Extract text content (25-55%)
-      this.statusText = '正在提取文字内容...';
-      for (let i = 25; i <= 55; i += 3) {
+      // 提取内容并生成 DOCX (30-90%)
+      this.statusText = '正在提取文档内容...';
+      const outputDir = `${ctx.filesDir}/output`;
+      try { fileIo.mkdirSync(outputDir); } catch (e) { /* dir exists */ }
+      const ext = '.docx';
+      const outName = `${this.fileName}_converted${ext}`;
+      const outPath = `${outputDir}/${outName}`;
+
+      const pages = await PdfToDocxConverter.convert(sandboxPdf, outPath, this.keepImages);
+      this.pageCount = pages;
+
+      for (let i = 30; i <= 90; i += 5) {
         this.progress = i;
-        await new Promise<void>((resolve) => setTimeout(() => resolve(), 80));
+        await new Promise<void>((resolve) => setTimeout(() => resolve(), 40));
       }
 
-      // Phase 3: Extract images if enabled (55-75%)
-      if (this.keepImages) {
-        this.statusText = '正在提取图片资源...';
-        for (let i = 55; i <= 75; i += 3) {
-          this.progress = i;
-          await new Promise<void>((resolve) => setTimeout(() => resolve(), 60));
-        }
-      }
-
-      // Phase 4: Extract tables if enabled (75-90%)
-      if (this.keepTables) {
-        this.statusText = '正在还原表格结构...';
-        for (let i = this.progress; i <= 90; i += 3) {
-          this.progress = i;
-          await new Promise<void>((resolve) => setTimeout(() => resolve(), 60));
-        }
-      }
-
-      // Phase 5: Generate Word document (90-100%)
+      // 完成 (90-100%)
       this.statusText = '正在生成 Word 文档...';
-      for (let i = this.progress; i <= 100; i += 2) {
+      for (let i = 90; i <= 100; i += 2) {
         this.progress = i;
-        await new Promise<void>((resolve) => setTimeout(() => resolve(), 50));
+        await new Promise<void>((resolve) => setTimeout(() => resolve(), 40));
       }
 
+      const outStat = fileIo.statSync(outPath);
+      this.outputFilePath = outPath;
+      this.outputFileSize = this.formatSize(outStat.size);
+
+      // 清理临时文件
+      try { fileIo.unlinkSync(sandboxPdf); } catch (e) { /* ignore */ }
+
+      this.progress = 100;
       this.isConverting = false;
       this.showSuccess = true;
-      try {
-        const ctx = getContext(this) as common.UIAbilityContext;
-        const ext = this.formats[this.outputFormat];
-        const outputDir = `${ctx.filesDir}/output`;
-        try { fileIo.mkdirSync(outputDir); } catch (e) { /* dir may exist */ }
-        const outName = `${this.fileName}_converted${ext}`;
-        const outPath = `${outputDir}/${outName}`;
-        const srcFile = fileIo.openSync(this.fileUri, fileIo.OpenMode.READ_ONLY);
-        const destFile = fileIo.openSync(outPath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
-        const bufSize = 8192;
-        const buf = new ArrayBuffer(bufSize);
-        while (true) {
-          const readLen = fileIo.readSync(srcFile.fd, buf);
-          if (readLen <= 0) break;
-          fileIo.writeSync(destFile.fd, buf, { length: readLen });
-        }
-        fileIo.closeSync(srcFile);
-        fileIo.closeSync(destFile);
-        const outStat = fileIo.statSync(outPath);
-        this.outputFilePath = outPath;
-        this.outputFileSize = this.formatSize(outStat.size);
-      } catch (e) {
-        const ctx = getContext(this) as common.UIAbilityContext;
-        const ext = this.formats[this.outputFormat];
-        this.outputFilePath = `${ctx.filesDir}/output/${this.fileName}_converted${ext}`;
-        this.outputFileSize = '未知';
-      }
     } catch (err) {
       console.error('Conversion error: ' + (err as Error).message);
       this.isConverting = false;
-      this.statusText = '转换失败，请重试';
+      this.statusText = '转换失败: ' + (err as Error).message;
     }
   }
 
@@ -468,7 +449,7 @@ struct PdfToWordPage {
     try {
       const context = getContext(this) as common.UIAbilityContext;
       const docPicker = new picker.DocumentViewPicker(context);
-      const ext = this.formats[this.outputFormat];
+      const ext = '.docx';
       const outName = `${this.fileName}_converted${ext}`;
       const result = await docPicker.save({
         newFileNames: [outName],
