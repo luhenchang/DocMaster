@@ -119,6 +119,7 @@ export class DocxToPdfConverter {
     let currentParagraphText = '';
     let inParagraph = false;
     let inPPr = false;
+    let pendingPageBreak = false; // sectPr 在 pPr 内时，延迟到 </w:p> 后分页
     let pCount = 0; // 段落计数器
 
     console.info(`Parse: XML length=${xml.length}, relsMap size=${relsMap.size}`);
@@ -132,6 +133,27 @@ export class DocxToPdfConverter {
       const tagEnd = xml.indexOf('>', i);
       if (tagEnd < 0) break;
       const tag = xml.substring(i, tagEnd + 1);
+
+      // === mc:Choice 跳过（文本框/图形内容，避免重复） ===
+      if (tag.startsWith('<mc:Choice')) {
+        const choiceEnd = xml.indexOf('</mc:Choice>', i);
+        if (choiceEnd > 0) {
+          i = choiceEnd + '</mc:Choice>'.length;
+        } else {
+          i = tagEnd + 1;
+        }
+        continue;
+      }
+
+      // === mc:Fallback 标签直接跳过，内容正常解析 ===
+      if (tag.startsWith('<mc:Fallback') || tag === '</mc:Fallback>') {
+        i = tagEnd + 1;
+        continue;
+      }
+      if (tag.startsWith('<mc:AlternateContent') || tag === '</mc:AlternateContent>') {
+        i = tagEnd + 1;
+        continue;
+      }
 
       // 段落属性开始
       if (tag === '<w:pPr>' || tag.startsWith('<w:pPr ')) {
@@ -149,9 +171,13 @@ export class DocxToPdfConverter {
 
       // 段落开始
       if (tag === '<w:p>' || tag.startsWith('<w:p ')) {
+        // 先推送之前累积的文字（可能在 mc:Fallback 内 <w:p> 之前累积了文字）
+        if (currentParagraphText.length > 0) {
+          elements.push({ type: 'text', text: currentParagraphText });
+          currentParagraphText = '';
+        }
         pCount++;
         inParagraph = true;
-        currentParagraphText = '';
         console.info(`Parse: <w:p> #${pCount} at pos=${i}`);
         i = tagEnd + 1;
         continue;
@@ -160,14 +186,17 @@ export class DocxToPdfConverter {
       // 段落结束
       if (tag === '</w:p>') {
         console.info(`Parse: </w:p> #${pCount} text="${currentParagraphText}" inPara=${inParagraph}`);
-        if (inParagraph && currentParagraphText.length > 0) {
-          const el: DocElement = { type: 'text', text: currentParagraphText };
-          elements.push(el);
-          console.info(`Parse: -> saved TEXT element: "${currentParagraphText}"`);
+        if (currentParagraphText.length > 0) {
+          elements.push({ type: 'text', text: currentParagraphText });
+          currentParagraphText = '';
         }
         inParagraph = false;
         inPPr = false;
-        currentParagraphText = '';
+        // sectPr 在 pPr 内时，分页在段落结束后产生
+        if (pendingPageBreak) {
+          elements.push({ type: 'pagebreak' });
+          pendingPageBreak = false;
+        }
         i = tagEnd + 1;
         continue;
       }
@@ -199,33 +228,39 @@ export class DocxToPdfConverter {
         continue;
       }
 
-      // <w:sectPr> 分节符
+      // <w:sectPr> 分节符 = 分页
       if (tag.startsWith('<w:sectPr')) {
         console.info(`Parse: sectPr inPPr=${inPPr} inPara=${inParagraph}`);
+        // 关键：跳过 sectPr 内部所有内容，直到 </w:sectPr>
+        const sectEnd = xml.indexOf('</w:sectPr>', i);
+        if (sectEnd > 0) {
+          i = sectEnd + '</w:sectPr>'.length;
+        } else {
+          i = tagEnd + 1;
+        }
+        const isContinuous = tag.includes('type="continuous"');
         if (inPPr) {
-          if (!tag.includes('type="continuous"')) {
-            if (inParagraph && currentParagraphText.length > 0) {
-              const textEl: DocElement = { type: 'text', text: currentParagraphText };
-              elements.push(textEl);
-              currentParagraphText = '';
-            }
-            const pbEl: DocElement = { type: 'pagebreak' };
-            elements.push(pbEl);
+          // sectPr 在 pPr 内：是段落属性，标记延迟分页
+          // </w:p> 会推送文字，然后推送分页
+          if (!isContinuous) {
+            pendingPageBreak = true;
           }
         } else {
-          if (inParagraph && currentParagraphText.length > 0) {
-            const textEl: DocElement = { type: 'text', text: currentParagraphText };
-            elements.push(textEl);
+          // sectPr 在 pPr 外部：立即推送文字并分页
+          if (currentParagraphText.length > 0) {
+            elements.push({ type: 'text', text: currentParagraphText });
             currentParagraphText = '';
+          }
+          if (!isContinuous) {
+            elements.push({ type: 'pagebreak' });
           }
           inParagraph = false;
         }
-        i = tagEnd + 1;
         continue;
       }
 
-      // 文字标签
-      if ((tag === '<w:t>' || tag.startsWith('<w:t ')) && inParagraph) {
+      // 文字标签（即使不在段落内也捕获，避免文字丢失）
+      if (tag === '<w:t>' || tag.startsWith('<w:t ')) {
         const textStart = tagEnd + 1;
         const textEnd = xml.indexOf('</w:t>', textStart);
         if (textEnd > 0) {
@@ -519,14 +554,20 @@ export class DocxToPdfConverter {
         let x: number;
         let y: number;
         if (rawPosX >= 0 && rawPosY >= 0) {
-          // 使用 Word 中的绝对位置（EMU 转 points，相对于页边距）
-          x = marginL + rawPosX / emuPerPt;
-          y = pageH - marginT - rawPosY / emuPerPt - drawH;
-          console.info(`Image render: using Word position posX=${rawPosX} posY=${rawPosY}`);
+          // relativeFrom="page" 表示相对于页面左上角，不加 margin
+          x = rawPosX / emuPerPt;
+          y = pageH - rawPosY / emuPerPt - drawH;
+          // 边界检查，确保图片在页面内
+          if (x < 0) x = 0;
+          if (x + drawW > pageW) x = pageW - drawW;
+          if (y < 0) y = 0;
+          if (y + drawH > pageH) y = pageH - drawH;
+          console.info(`Image render: absolute pos posX=${rawPosX} posY=${rawPosY} -> (${x.toFixed(1)}, ${y.toFixed(1)})`);
         } else {
           // 回退：左对齐 + 流式布局
           x = marginL;
           y = marginB + cursorY - drawH;
+          console.info(`Image render: flow layout at (${x.toFixed(1)}, ${y.toFixed(1)})`);
         }
         console.info(`Image render: final ${drawW.toFixed(1)}x${drawH.toFixed(1)} at (${x.toFixed(1)}, ${y.toFixed(1)}) page=${pageIndex}`);
         currentPage.addImageObject(imgPath, x, y, drawW, drawH);
@@ -535,6 +576,7 @@ export class DocxToPdfConverter {
         } else {
           // 绝对定位的图片更新 cursorY 到图片底部
           cursorY = y - marginB - lineH;
+          if (cursorY < 0) cursorY = 0;
         }
       } else if (el.type === 'pagebreak') {
         pageIndex++;
